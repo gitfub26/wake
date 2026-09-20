@@ -508,7 +508,7 @@ input[type=range]::-webkit-slider-thumb{
   let stars = [];
   let last = performance.now();
   let wakeLock = null;
-  let wakeWanted = false;
+  let wakeWanted = !!prefs.wakeWanted;
   let noteTimer = 0;
   let reminderOn = false;
   let sittingStartedAt = 0;
@@ -521,7 +521,8 @@ input[type=range]::-webkit-slider-thumb{
     try{
       localStorage.setItem("awakeStarsPreferences", JSON.stringify({
         ...settings,
-        controlsHidden
+        controlsHidden,
+        wakeWanted
       }));
     }catch{}
   }
@@ -716,12 +717,9 @@ input[type=range]::-webkit-slider-thumb{
       updateSittingDisplay();
       scheduleReminder();
       note(`Sitting reminder on · every ${REMINDER_MINUTES[settings.reminderIndex]} minutes`);
-      try{
-        if("speechSynthesis" in window){
-          const unlock = new SpeechSynthesisUtterance("");
-          speechSynthesis.speak(unlock);
-        }
-      }catch{}
+      /* Do not speak an unlock utterance here. On iOS this can seize the media audio session
+         and pause/duck Music even though the utterance is empty. Speech is started only when
+         an actual reminder is due. */
     }else{
       clearInterval(reminderTimer);
       reminderTimer = 0;
@@ -797,9 +795,10 @@ input[type=range]::-webkit-slider-thumb{
   }
 
   function updatePowerState(){
-    const held = !!wakeLock && !wakeLock.released;
-    E.power.classList.toggle("active", wakeWanted && held);
-    E.power.setAttribute("aria-pressed", String(wakeWanted && held));
+    /* Reflect the user's requested wake-mode state, not the temporary lifecycle of the
+       underlying wake lock. iOS releases wake locks when the page is backgrounded. */
+    E.power.classList.toggle("active", wakeWanted);
+    E.power.setAttribute("aria-pressed", String(wakeWanted));
   }
 
   E.power.addEventListener("click", async ()=>{
@@ -832,8 +831,9 @@ input[type=range]::-webkit-slider-thumb{
 
   document.addEventListener("visibilitychange", async ()=>{
     if(document.visibilityState === "visible" && wakeWanted && !wakeLock){
-      const ok = await acquireWakeLock();
-      if(!ok) wakeWanted = false;
+      await acquireWakeLock();
+      /* A failed re-acquire should not silently turn the user's saved wake-mode toggle off.
+         Keep the requested state active and allow the next foreground/user gesture to retry. */
       updatePowerState();
     }
   });
@@ -852,7 +852,12 @@ input[type=range]::-webkit-slider-thumb{
 
   updateClock();
   syncControls();
+  updatePowerState();
   resize();
+
+  if(wakeWanted && document.visibilityState === "visible") {
+    acquireWakeLock().then(()=>updatePowerState()).catch(()=>{});
+  }
 
   setInterval(()=>{
     updateClock();
