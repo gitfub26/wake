@@ -60,9 +60,13 @@ body{
   padding:max(env(safe-area-inset-top),8px) var(--r) var(--b) var(--l);
   overflow:auto;
 }
-#clock{
+#clockArea{
   position:relative;
-  align-self:center;
+  display:grid;
+  align-items:center;
+}
+#clock{
+  transform:translateY(var(--offset,0px));
 
   text-align:center;
   white-space:nowrap;
@@ -73,6 +77,7 @@ body{
   font-size:clamp(48px,15vw,104px);
   font-weight:200;
   letter-spacing:-.055em;
+  text-indent:-.055em;
   line-height:.9;
   font-variant-numeric:tabular-nums;
 }
@@ -82,6 +87,14 @@ body{
   opacity:.72;
 }
 
+#day{
+  margin-top:6px;
+  font-size:clamp(13px,3.5vw,19px);
+  font-variant-numeric:tabular-nums;
+  opacity:.72;
+}
+#date[hidden] + #day{margin-top:14px}
+#sitTime:empty{display:none}
 #sitTime{
   margin-top:8px;
   font-size:clamp(12px,3.2vw,17px);
@@ -112,10 +125,16 @@ body{
   justify-content:space-between;
   margin-bottom:8px;
 }
-.head strong{
+.option{
+  background:var(--soft);
+  border:1px solid var(--line);
+  border-radius:14px;
+  padding:5px 12px;
   font-size:12px;
-  letter-spacing:.03em;
+  font-weight:600;
+  color:#ccc;
 }
+.option.active{background:#79cfff;color:#06141d}
 .actions{
   display:flex;
   gap:14px;
@@ -278,9 +297,10 @@ button,input{cursor:pointer}
 @media (max-height:400px){
   body{gap:4px}
   #controls{padding:6px 10px;margin:0}
-  .head,#date,#sitTime{margin:2px 0}
+  .head,#date,#day,#sitTime{margin:2px 0}
+  #date[hidden] + #day{margin-top:2px}
   .sliders{row-gap:2px}
-  #date,#sitTime{font-size:13px}
+  #date,#day,#sitTime{font-size:13px}
   #time{font-size:clamp(32px,14vh,56px)}
 }
 @media (max-width:450px) and (orientation:landscape){
@@ -294,15 +314,21 @@ button,input{cursor:pointer}
 
 <div id="note" role="status"></div>
 
-<div id="clock">
-  <div id="time"></div>
-  <div id="date"></div>
-  <div id="sitTime"></div>
+<div id="clockArea">
+  <div id="clock">
+    <div id="time"></div>
+    <div id="date"></div>
+    <div id="day"></div>
+    <div id="sitTime"></div>
+  </div>
 </div>
 
 <section id="controls">
   <div class="head">
-    <strong>Stars</strong>
+    <div class="actions">
+      <button type="button" class="option" id="showDate" aria-controls="date">Date</button>
+      <button type="button" class="option" id="showDay" aria-controls="day" title="Day of the year">Day</button>
+    </div>
     <div class="actions">
       <button id="reset" class="text" type="button">Reset</button>
       <button id="hide" class="text" type="button">Hide</button>
@@ -403,6 +429,33 @@ button,input{cursor:pointer}
   toggle.onclick = () => { showControls(prefs.controlsHidden); save(); };
   byId("hide").onclick = () => { showControls(false); toggle.focus(); save(); };
 
+  // Center the visible stack on the screen, bounded by the controls below it.
+  const area = byId("clockArea"), stack = byId("clock");
+  function centerClock() {
+    const box = area.getBoundingClientRect();
+    const room = Math.max(0,(box.height - stack.offsetHeight)/2);
+    const offset = innerHeight/2 - box.top - box.height/2;
+    stack.style.setProperty("--offset", Math.max(-room,Math.min(room,offset)) + "px");
+  }
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(centerClock);
+    observer.observe(area);
+    observer.observe(stack);
+  }
+  function displayLine(key, visible) {
+    const button = byId(key);
+    prefs[key] = visible;
+    byId(button.getAttribute("aria-controls")).hidden = !visible;
+    highlight(button,visible);
+  }
+  for (const key of ["showDate","showDay"]) {
+    displayLine(key,saved?.[key] !== false);
+    byId(key).onclick = () => {
+      displayLine(key,!prefs[key]);
+      save();
+    };
+  }
+
   const sliders = document.querySelectorAll("#controls input");
   function updateValue(input) {
     const isReminder = input.id === "reminder";
@@ -434,6 +487,8 @@ button,input{cursor:pointer}
   }
   byId("reset").onclick = () => {
     loadValues(defaults);
+    displayLine("showDate",true);
+    displayLine("showDay",true);
     if (start !== null) restartInterval();
     save();
     note("Controls reset");
@@ -519,6 +574,14 @@ button,input{cursor:pointer}
       speechSynthesis.speak(speech);
     } catch {}
   }
+  function dayOfYear(date) {
+    // Use local calendar fields with UTC arithmetic so DST cannot shift the count.
+    const year = date.getFullYear();
+    const base = Date.UTC(year,0,0);
+    const today = Date.UTC(year,date.getMonth(),date.getDate());
+    const end = Date.UTC(year+1,0,0);
+    return (today-base)/86400000 + "/" + (end-base)/86400000;
+  }
   function tick() {
     clearTimeout(tickTimer);
     if (document.hidden) return;
@@ -528,6 +591,7 @@ button,input{cursor:pointer}
       byId("time").textContent = clock.formatToParts(now)
         .filter(part => part.type !== "dayPeriod").map(part => part.value).join("").trim();
       byId("date").textContent = calendar.format(now);
+      byId("day").textContent = dayOfYear(new Date(now));
       lastMinute = minute;
     }
     let delay = 60000 - now%60000;
